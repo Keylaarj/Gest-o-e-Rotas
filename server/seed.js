@@ -1,103 +1,227 @@
-import { hashPassword } from './auth.js';
+import { prisma } from './prisma.js';
+import { hashPassword, encryptSensitive } from './utils/crypto.js';
 
-export function createSeed() {
-  const companyId = 'cmp-translog';
-  const { salt, hash } = hashPassword('123456');
+export async function runSeed() {
+  console.log('Iniciando seed do banco de dados (Prisma)...');
 
-  return {
-    companies: [
-      {
-        id: companyId,
-        nome: 'TransLog Piauí',
-        abertura: '2015-03-10',
-        cnpj: '12.345.678/0001-90',
-        em: 'contato@translog.com.br',
-        senhaSalt: salt,
-        senhaHash: hash,
-        alerts: true
-      }
-    ],
-    clients: [
-      { id: 'CLI-7K2M', nome: 'Maria Silva', em: 'maria@email.com', empresaId: companyId, alerts: true },
-      { id: 'CLI-9X4Q', nome: 'João Souza', em: 'joao@email.com', empresaId: companyId, alerts: true }
-    ],
-    drivers: [
-      {
-        id: 'ENT-8H2K',
-        nome: 'Carlos Lima',
-        em: 'carlos@translog.com.br',
-        empresa: 'TransLog Piauí',
-        empresaId: companyId,
-        alerts: true
-      }
-    ],
-    orders: [
-      { id: 'P-1042', prod: 'Tênis de corrida', cor: 'Verde', tam: '41', qtd: 1, st: 1, cli: 'CLI-7K2M', dk: 'translog', entregador: 'ENT-8H2K', empresaId: companyId },
-      { id: 'P-1043', prod: 'Mochila de trilha', cor: 'Preto', tam: 'M', qtd: 2, st: 0, cli: 'CLI-7K2M', dk: 'rotanorte', entregador: 'ENT-8H2K', empresaId: companyId },
-      { id: 'P-1031', prod: 'Jaqueta corta-vento', cor: 'Prata', tam: 'G', qtd: 1, st: 2, cli: 'CLI-7K2M', dk: 'express', entregador: 'ENT-8H2K', empresaId: companyId },
-      { id: 'P-1044', prod: 'Boné esportivo', cor: 'Verde', tam: 'Único', qtd: 3, st: 1, cli: 'CLI-9X4Q', dk: 'translog', entregador: 'ENT-8H2K', empresaId: companyId }
-    ],
-    stock: [
-      { id: 1, nome: 'Tênis de corrida', cor: 'Verde', tam: '41', q: 12, min: 5, empresaId: companyId },
-      { id: 2, nome: 'Mochila de trilha', cor: 'Preto', tam: 'M', q: 3, min: 5, empresaId: companyId },
-      { id: 3, nome: 'Jaqueta corta-vento', cor: 'Prata', tam: 'G', q: 8, min: 4, empresaId: companyId },
-      { id: 4, nome: 'Boné esportivo', cor: 'Verde', tam: 'Único', q: 2, min: 4, empresaId: companyId }
-    ],
-    conversations: {
-      [`conv-empresa-${companyId}-cliente-CLI-7K2M`]: {
-        id: `conv-empresa-${companyId}-cliente-CLI-7K2M`,
-        kind: 'empresa-cliente',
-        companyId,
-        clientId: 'CLI-7K2M',
-        msgs: [
-          { from: 'empresa', t: 'Pedido P-1031 entregue. Obrigado pela preferência!', h: 'Ontem' },
-          { from: 'empresa', t: 'Seu pedido P-1043 está em separação. Previsão de saída amanhã cedo.', h: '08:40' },
-          { from: 'empresa', t: 'Olá! Seu pedido P-1042 saiu para entrega e deve chegar hoje.', h: '09:12' },
-          { from: 'cliente', t: 'Bom dia! Posso mudar o endereço de entrega do P-1042?', h: '09:30' }
-        ]
-      },
-      [`conv-empresa-${companyId}-cliente-CLI-9X4Q`]: {
-        id: `conv-empresa-${companyId}-cliente-CLI-9X4Q`,
-        kind: 'empresa-cliente',
-        companyId,
-        clientId: 'CLI-9X4Q',
-        msgs: [{ from: 'cliente', t: 'O boné veio na cor errada. Como faço a troca?', h: '10:05' }]
-      },
-      [`conv-entregador-ENT-8H2K-empresa-${companyId}`]: {
-        id: `conv-entregador-ENT-8H2K-empresa-${companyId}`,
-        kind: 'entregador-empresa',
-        driverId: 'ENT-8H2K',
-        companyId,
-        msgs: [
-          { from: 'entregador', t: 'Pedido entregue. Segue o comprovante.', h: 'Ontem' },
-          { from: 'entregador', t: 'Estou a caminho da coleta.', h: '08:35' },
-          { from: 'entregador', t: 'Cheguei ao centro de distribuição e já peguei os pedidos.', h: '08:50' }
-        ]
-      },
-      'conv-entregador-ENT-8H2K-pedido-P-1042': {
-        id: 'conv-entregador-ENT-8H2K-pedido-P-1042',
-        kind: 'cliente-entregador',
-        driverId: 'ENT-8H2K',
-        clientId: 'CLI-7K2M',
-        orderId: 'P-1042',
-        msgs: [{ from: 'entregador', t: 'Olá! Sou o entregador do seu pedido P-1042. Estou a caminho.', h: '09:20' }]
-      },
-      'conv-entregador-ENT-8H2K-pedido-P-1043': {
-        id: 'conv-entregador-ENT-8H2K-pedido-P-1043',
-        kind: 'cliente-entregador',
-        driverId: 'ENT-8H2K',
-        clientId: 'CLI-7K2M',
-        orderId: 'P-1043',
-        msgs: [{ from: 'entregador', t: 'Bom dia! Vou coletar seu pedido ainda hoje.', h: '08:45' }]
-      },
-      'conv-entregador-ENT-8H2K-pedido-P-1031': {
-        id: 'conv-entregador-ENT-8H2K-pedido-P-1031',
-        kind: 'cliente-entregador',
-        driverId: 'ENT-8H2K',
-        clientId: 'CLI-7K2M',
-        orderId: 'P-1031',
-        msgs: [{ from: 'entregador', t: 'Seu pedido foi entregue. Qualquer dúvida, estou à disposição.', h: 'Ontem' }]
-      }
+  // 1. Empresa: TransLog Piauí
+  const companyPasswordHash = await hashPassword('123456');
+  const companyCnpj = '12345678000190';
+
+  const empresa = await prisma.empresa.upsert({
+    where: { email: 'contato@translog.com.br' },
+    update: {},
+    create: {
+      nome: 'TransLog Piauí',
+      cnpj: companyCnpj,
+      email: 'contato@translog.com.br',
+      senhaHash: companyPasswordHash
     }
-  };
+  });
+
+  // 2. Clientes: CLI-7K2M (Maria Silva) e CLI-9X4Q (João Souza)
+  const client1PasswordHash = await hashPassword('123456');
+  const client1 = await prisma.cliente.upsert({
+    where: { codigoCliente: 'CLI-7K2M' },
+    update: {},
+    create: {
+      codigoCliente: 'CLI-7K2M',
+      nome: 'Maria Silva',
+      email: 'maria@email.com',
+      senhaHash: client1PasswordHash,
+      idCriptografado: encryptSensitive('CLI-7K2M'),
+      alertasAtivos: true,
+      empresaId: empresa.id
+    }
+  });
+
+  const client2PasswordHash = await hashPassword('123456');
+  const client2 = await prisma.cliente.upsert({
+    where: { codigoCliente: 'CLI-9X4Q' },
+    update: {},
+    create: {
+      codigoCliente: 'CLI-9X4Q',
+      nome: 'João Souza',
+      email: 'joao@email.com',
+      senhaHash: client2PasswordHash,
+      idCriptografado: encryptSensitive('CLI-9X4Q'),
+      alertasAtivos: true,
+      empresaId: empresa.id
+    }
+  });
+
+  // 3. Entregador: ENT-8H2K (Carlos Lima)
+  const driverCodeHash = await hashPassword('ENT-8H2K');
+  const driver = await prisma.entregador.upsert({
+    where: { codigoPrefixo: 'ENT-8H2K' },
+    update: {},
+    create: {
+      codigoPrefixo: 'ENT-8H2K',
+      nome: 'Carlos Lima',
+      telefone: 'carlos@translog.com.br',
+      codigoAcessoHash: driverCodeHash,
+      ativo: true,
+      empresaId: empresa.id
+    }
+  });
+
+  // 4. Produtos em estoque
+  const produtos = [
+    { nome: 'Tênis de corrida', cor: 'Verde', tamanho: '41', quantidade: 12, estoqueMinimo: 5 },
+    { nome: 'Mochila de trilha', cor: 'Preto', tamanho: 'M', quantidade: 3, estoqueMinimo: 5 },
+    { nome: 'Jaqueta corta-vento', cor: 'Prata', tamanho: 'G', quantidade: 8, estoqueMinimo: 4 },
+    { nome: 'Boné esportivo', cor: 'Verde', tamanho: 'Único', quantidade: 2, estoqueMinimo: 4 }
+  ];
+
+  const dbProdutos = [];
+  for (const p of produtos) {
+    let existing = await prisma.produto.findFirst({
+      where: { nome: p.nome, empresaId: empresa.id }
+    });
+    if (!existing) {
+      existing = await prisma.produto.create({
+        data: { ...p, empresaId: empresa.id }
+      });
+    }
+    dbProdutos.push(existing);
+  }
+
+  // 5. Pedidos iniciais (P-1042, P-1043, P-1031, P-1044)
+  const pedidosData = [
+    {
+      codigoPedido: 'P-1042',
+      produtoIndex: 0,
+      quantidade: 1,
+      status: 'A_CAMINHO',
+      localAtual: 'Av. Frei Serafim, Centro (Em trânsito)',
+      latitude: -5.08551,
+      longitude: -42.8055,
+      previsaoEntrega: 'Hoje, 16:00',
+      clienteId: client1.id,
+      entregadorId: driver.id
+    },
+    {
+      codigoPedido: 'P-1043',
+      produtoIndex: 1,
+      quantidade: 2,
+      status: 'EM_PREPARACAO',
+      localAtual: 'Centro de distribuição (Teresina - PI)',
+      latitude: -5.08921,
+      longitude: -42.8016,
+      previsaoEntrega: 'Amanhã, 14:00',
+      clienteId: client1.id,
+      entregadorId: driver.id
+    },
+    {
+      codigoPedido: 'P-1031',
+      produtoIndex: 2,
+      quantidade: 1,
+      status: 'ENTREGUE',
+      localAtual: 'Endereço de entrega do cliente',
+      latitude: -5.08012,
+      longitude: -42.8123,
+      previsaoEntrega: 'Entregue com sucesso',
+      clienteId: client1.id,
+      entregadorId: driver.id
+    },
+    {
+      codigoPedido: 'P-1044',
+      produtoIndex: 3,
+      quantidade: 3,
+      status: 'A_CAMINHO',
+      localAtual: 'Av. Frei Serafim, Centro (Em trânsito)',
+      latitude: -5.08551,
+      longitude: -42.8055,
+      previsaoEntrega: 'Hoje, 17:30',
+      clienteId: client2.id,
+      entregadorId: driver.id
+    }
+  ];
+
+  for (const p of pedidosData) {
+    const existing = await prisma.pedido.findUnique({
+      where: { codigoPedido: p.codigoPedido }
+    });
+    if (!existing) {
+      const created = await prisma.pedido.create({
+        data: {
+          codigoPedido: p.codigoPedido,
+          produtoId: dbProdutos[p.produtoIndex].id,
+          quantidade: p.quantidade,
+          status: p.status,
+          localAtual: p.localAtual,
+          latitude: p.latitude,
+          longitude: p.longitude,
+          previsaoEntrega: p.previsaoEntrega,
+          clienteId: p.clienteId,
+          empresaId: empresa.id,
+          entregadorId: p.entregadorId
+        }
+      });
+
+      await prisma.historicoEntrega.create({
+        data: {
+          pedidoId: created.id,
+          status: p.status,
+          localizacao: p.localAtual,
+          observacao: 'Registro inicial de rota.',
+          autorTipo: 'SISTEMA'
+        }
+      });
+    }
+  }
+
+  // 6. Mensagens iniciais
+  const existingMsgs = await prisma.mensagem.count({ where: { empresaId: empresa.id } });
+  if (existingMsgs === 0) {
+    await prisma.mensagem.createMany({
+      data: [
+        {
+          remetenteTipo: 'EMPRESA',
+          conteudo: 'Olá! Seu pedido P-1042 saiu para entrega e deve chegar hoje.',
+          clienteId: client1.id,
+          empresaId: empresa.id
+        },
+        {
+          remetenteTipo: 'CLIENTE',
+          conteudo: 'Bom dia! Posso acompanhar a rota em tempo real pelo mapa?',
+          clienteId: client1.id,
+          empresaId: empresa.id
+        },
+        {
+          remetenteTipo: 'ENTREGADOR',
+          conteudo: 'Olá! Sou o Carlos, entregador do seu pedido P-1042. Estou a caminho!',
+          clienteId: client1.id,
+          empresaId: empresa.id,
+          pedidoCodigo: 'P-1042'
+        }
+      ]
+    });
+  }
+
+  console.log('\n======================================================');
+  console.log('✔ SEED DO BANCO DE DADOS CONCLUÍDO COM SUCESSO');
+  console.log('======================================================');
+  console.log('Credenciais para teste no sistema:');
+  console.log('1. DISTRIBUIDORA / ADMIN:');
+  console.log('   - CNPJ: 12.345.678/0001-90 (ou 12345678000190)');
+  console.log('   - E-mail: contato@translog.com.br');
+  console.log('   - Senha: 123456\n');
+  console.log('2. CLIENTE:');
+  console.log('   - E-mail: maria@email.com');
+  console.log('   - ID do Cliente: CLI-7K2M');
+  console.log('   - Senha: 123456 (ou CLI-7K2M)\n');
+  console.log('3. ENTREGADOR:');
+  console.log('   - Código de Acesso: ENT-8H2K\n');
+  console.log('======================================================\n');
+}
+
+// Executa diretamente se chamado via node
+if (process.argv[1]?.endsWith('seed.js')) {
+  runSeed()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
 }

@@ -4,16 +4,28 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/prepare-db.js && concurrently -k -n \"API,WEB\" -c \"cyan.bold,green.bold\" \"npm run server\" \"npm run dev:vite\"",
+    "dev:vite": "vite",
+    "dev:all": "npm run dev",
     "server": "node server/index.js",
     "start": "node server/index.js",
     "build": "vite build",
+    "prisma:generate": "prisma generate",
+    "prisma:push": "prisma db push",
+    "prisma:seed": "node server/seed.js",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "node --test server/tests/*.test.js"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
     "leaflet": "^1.9.4",
+    "lucide-react": "^1.82.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-leaflet": "^5.0.0"
@@ -26,10 +38,12 @@
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
     "babel-plugin-react-compiler": "^1.0.0",
+    "concurrently": "^10.0.7",
     "eslint": "^10.10.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.6",
     "globals": "^17.12.0",
+    "prisma": "^6.19.3",
     "vite": "^8.3.0"
   }
 }

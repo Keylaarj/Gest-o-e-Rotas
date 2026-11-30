@@ -30,8 +30,11 @@ async function request(path, { method = 'GET', body, auth = true } = {}) {
       headers,
       body: body === undefined ? undefined : JSON.stringify(body)
     });
-  } catch {
-    throw new ApiError('Não foi possível conectar ao servidor.', 0);
+  } catch (err) {
+    throw new ApiError(
+      'Não foi possível conectar ao servidor API. Certifique-se de que o backend está em execução.',
+      0
+    );
   }
 
   let data;
@@ -48,10 +51,17 @@ async function request(path, { method = 'GET', body, auth = true } = {}) {
         window.dispatchEvent(new Event('gestao-rotas:unauthorized'));
       }
     }
-    throw new ApiError(
-      data.error || 'Não foi possível concluir a operação.',
-      response.status
-    );
+
+    const errorMsg =
+      data.error ||
+      data.message ||
+      (response.status === 502 || response.status === 503
+        ? 'Servidor indisponível no momento.'
+        : response.status === 404
+          ? 'Recurso não encontrado no servidor.'
+          : 'Não foi possível concluir a operação.');
+
+    throw new ApiError(errorMsg, response.status);
   }
 
   return data;
@@ -67,21 +77,67 @@ export const api = {
     }
   },
   clearToken,
-  loginClient: (em, pw) =>
-    request('/auth/login/client', { method: 'POST', body: { em, pw }, auth: false }),
-  loginCompany: (cnpj, pw) =>
-    request('/auth/login/company', { method: 'POST', body: { cnpj, pw }, auth: false }),
-  loginDriver: (em, pw) =>
-    request('/auth/login/driver', { method: 'POST', body: { em, pw }, auth: false }),
+  loginClient: (email, senha, clientId) =>
+    request('/auth/login/client', {
+      method: 'POST',
+      body: {
+        email: email?.trim(),
+        em: email?.trim(),
+        senha: senha?.trim(),
+        pw: senha?.trim(),
+        clienteId: clientId?.trim().toUpperCase(),
+        clientId: clientId?.trim().toUpperCase(),
+        id: clientId?.trim().toUpperCase()
+      },
+      auth: false
+    }),
+  loginCompany: (cnpjOrEmail, senha) =>
+    request('/auth/login/company', {
+      method: 'POST',
+      body: {
+        cnpj: cnpjOrEmail?.trim(),
+        email: cnpjOrEmail?.trim(),
+        em: cnpjOrEmail?.trim(),
+        senha: senha?.trim(),
+        pw: senha?.trim()
+      },
+      auth: false
+    }),
+  loginDriver: (codigoAcesso) =>
+    request('/auth/login/driver', {
+      method: 'POST',
+      body: {
+        codigoAcesso: codigoAcesso?.trim().toUpperCase(),
+        code: codigoAcesso?.trim().toUpperCase(),
+        pw: codigoAcesso?.trim().toUpperCase()
+      },
+      auth: false
+    }),
   registerCompany: (data) =>
-    request('/auth/register/company', { method: 'POST', body: data, auth: false }),
+    request('/auth/register/company', {
+      method: 'POST',
+      body: {
+        ...data,
+        email: data.email || data.em,
+        em: data.email || data.em,
+        senha: data.senha || data.pw,
+        pw: data.senha || data.pw
+      },
+      auth: false
+    }),
   logout: () => request('/auth/logout', { method: 'POST' }),
   getSession: () => request('/session'),
   getData: () => request('/data'),
   createClient: (data) => request('/clients', { method: 'POST', body: data }),
   createDriver: (data) => request('/drivers', { method: 'POST', body: data }),
-  updateOrderStatus: (id, st) =>
-    request(`/orders/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: { st } }),
+  toggleDriverStatus: (id) =>
+    request(`/drivers/${encodeURIComponent(id)}/toggle`, { method: 'PATCH' }),
+  createOrder: (data) => request('/orders', { method: 'POST', body: data }),
+  updateOrderStatus: (id, st, localAtual, observacao) =>
+    request(`/orders/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: { st, localAtual, observacao }
+    }),
   updateStock: (id, data) =>
     request(`/stock/${id}`, { method: 'PATCH', body: data }),
   restockStock: (id) => request(`/stock/${id}/restock`, { method: 'POST' }),
