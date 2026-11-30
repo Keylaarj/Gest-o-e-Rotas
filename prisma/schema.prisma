@@ -1,0 +1,116 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Empresa {
+  id          String       @id @default(cuid())
+  nome        String
+  cnpj        String       @unique
+  email       String       @unique
+  senhaHash   String
+  createdAt   DateTime     @default(now())
+
+  clientes     Cliente[]
+  entregadores Entregador[]
+  produtos     Produto[]
+  pedidos      Pedido[]
+  mensagens    Mensagem[]
+}
+
+model Cliente {
+  id              String      @id @default(cuid())
+  codigoCliente   String      @unique
+  nome            String
+  email           String      @unique
+  senhaHash       String
+  idCriptografado String
+  alertasAtivos   Boolean     @default(true)
+  empresaId       String
+  createdAt       DateTime    @default(now())
+
+  empresa         Empresa     @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  pedidos         Pedido[]
+  mensagens       Mensagem[]
+}
+
+model Entregador {
+  id               String      @id @default(cuid())
+  nome             String
+  telefone         String?
+  codigoAcessoHash String
+  codigoPrefixo    String      @unique
+  ativo            Boolean     @default(true)
+  empresaId        String
+  createdAt        DateTime    @default(now())
+
+  empresa          Empresa     @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  pedidos          Pedido[]
+}
+
+model Produto {
+  id            Int         @id @default(autoincrement())
+  nome          String
+  cor           String
+  tamanho       String
+  quantidade    Int
+  estoqueMinimo Int
+  imagemUrl     String?
+  empresaId     String
+  updatedAt     DateTime    @default(now()) @updatedAt
+
+  empresa       Empresa     @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  pedidos       Pedido[]
+}
+
+model Pedido {
+  id              String             @id @default(cuid())
+  codigoPedido    String             @unique
+  produtoId       Int
+  quantidade      Int
+  status          String             @default("EM_PREPARACAO") // EM_PREPARACAO, A_CAMINHO, ENTREGUE
+  localAtual      String
+  latitude        Float?
+  longitude       Float?
+  previsaoEntrega String
+  clienteId       String
+  empresaId       String
+  entregadorId    String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @default(now()) @updatedAt
+
+  produto         Produto            @relation(fields: [produtoId], references: [id], onDelete: Restrict)
+  cliente         Cliente            @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  empresa         Empresa            @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  entregador      Entregador?        @relation(fields: [entregadorId], references: [id], onDelete: SetNull)
+  historicos      HistoricoEntrega[]
+}
+
+model HistoricoEntrega {
+  id           String   @id @default(cuid())
+  pedidoId     String
+  status       String
+  localizacao  String
+  observacao   String?
+  autorTipo    String   @default("SISTEMA") // EMPRESA, ENTREGADOR, SISTEMA
+  registradoEm DateTime @default(now())
+
+  pedido       Pedido   @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+}
+
+model Mensagem {
+  id            String   @id @default(cuid())
+  remetenteTipo String   // CLIENTE, EMPRESA, ENTREGADOR
+  conteudo      String
+  clienteId     String
+  empresaId     String
+  pedidoCodigo  String?
+  enviadaEm     DateTime @default(now())
+
+  cliente       Cliente  @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  empresa       Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+}

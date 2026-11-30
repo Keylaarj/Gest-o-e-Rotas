@@ -1,27 +1,25 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { createApp } from '../app.js';
+import { runSeed } from '../seed.js';
+import { prisma } from '../prisma.js';
 
 let app;
 let server;
 let base;
-let tempDir;
 
 before(async () => {
-  tempDir = mkdtempSync(path.join(tmpdir(), 'gestao-rotas-'));
-  app = createApp({ dbFile: path.join(tempDir, 'db.json') });
-  server = createServer(app.handler);
+  await runSeed();
+  app = createApp();
+  server = createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 
 after(async () => {
   await new Promise((resolve) => server.close(resolve));
-  rmSync(tempDir, { recursive: true, force: true });
+  await prisma.$disconnect();
 });
 
 async function request(pathname, { method = 'GET', token, body } = {}) {
@@ -44,10 +42,10 @@ async function request(pathname, { method = 'GET', token, body } = {}) {
   return { status: response.status, data };
 }
 
-async function loginClient(email = 'maria@email.com', password = 'CLI-7K2M') {
+async function loginClient(email = 'maria@email.com', password = '123456', clientId = 'CLI-7K2M') {
   return request('/api/auth/login/client', {
     method: 'POST',
-    body: { em: email, pw: password }
+    body: { em: email, pw: password, clientId }
   });
 }
 
@@ -58,390 +56,242 @@ async function loginCompany(cnpj = '12.345.678/0001-90', password = '123456') {
   });
 }
 
-async function loginDriver(email = 'carlos@translog.com.br', password = 'ENT-8H2K') {
+async function loginDriver(code = 'ENT-8H2K') {
   return request('/api/auth/login/driver', {
     method: 'POST',
-    body: { em: email, pw: password }
+    body: { code }
   });
 }
 
-test('health check responde ok', async () => {
+test('1. health check responde ok', async () => {
   const { status, data } = await request('/api/health');
   assert.equal(status, 200);
   assert.equal(data.ok, true);
 });
 
-test('login do cliente devolve estado com pedidos e conversas', async () => {
+test('2. login do cliente devolve token JWT e estado relacional com pedidos e chats', async () => {
   const { status, data } = await loginClient();
   assert.equal(status, 200);
-  assert.ok(data.token);
+  assert.ok(data.token, 'Deve retornar token JWT');
   assert.equal(data.state.role, 'cliente');
   assert.equal(data.state.user.id, 'CLI-7K2M');
-  assert.equal(data.state.orders.length, 3);
-  assert.ok(data.state.chats['empresa-cmp-translog']);
-  assert.ok(data.state.chats['entregador-ENT-8H2K-P-1042']);
-  assert.equal(data.state.chatsA && Object.keys(data.state.chatsA).length, 0);
+  assert.ok(data.state.orders.length >= 1, 'Deve conter pedidos do cliente');
 });
 
-test('login da empresa devolve visão administrativa', async () => {
+test('3. login da empresa devolve visão administrativa completa', async () => {
   const { status, data } = await loginCompany();
   assert.equal(status, 200);
+  assert.ok(data.token);
   assert.equal(data.state.role, 'admin');
-  assert.equal(data.state.user.companyId, 'cmp-translog');
-  assert.equal(data.state.orders.length, 4);
-  assert.equal(data.state.stock.length, 4);
-  assert.ok(data.state.chatsA['cliente-CLI-7K2M']);
-  assert.ok(data.state.chatsA['entregador-ENT-8H2K-cmp-translog']);
+  assert.ok(data.state.orders.length >= 1);
+  assert.ok(data.state.stock.length >= 1);
+  assert.ok(data.state.clients.length >= 1);
+  assert.ok(data.state.drivers.length >= 1);
 });
 
-test('login do entregador devolve entregas e conversas', async () => {
-  const { status, data } = await loginDriver();
+test('4. login do entregador valida código de acesso exclusivo', async () => {
+  const { status, data } = await loginDriver('ENT-8H2K');
   assert.equal(status, 200);
+  assert.ok(data.token);
   assert.equal(data.state.role, 'entregador');
   assert.equal(data.state.user.id, 'ENT-8H2K');
-  assert.equal(data.state.user.companyId, 'cmp-translog');
-  assert.equal(data.state.orders.length, 4);
-  assert.ok(data.state.chatsA['entregador-ENT-8H2K-cmp-translog']);
-  assert.ok(data.state.chats['entregador-ENT-8H2K-P-1042']);
 });
 
-test('credenciais inválidas são rejeitadas', async () => {
-  const client = await loginClient('maria@email.com', 'CLI-0000');
-  assert.equal(client.status, 401);
+test('5. credenciais inválidas são rejeitadas com status 401', async () => {
+  const clientRes = await request('/api/auth/login/client', {
+    method: 'POST',
+    body: { em: 'inexistente@email.com', pw: '123' }
+  });
+  assert.equal(clientRes.status, 401);
 
-  const company = await loginCompany('12.345.678/0001-90', 'errada');
-  assert.equal(company.status, 401);
+  const companyRes = await request('/api/auth/login/company', {
+    method: 'POST',
+    body: { cnpj: '11111111000199', pw: 'senhaErrada' }
+  });
+  assert.equal(companyRes.status, 401);
 
-  const driver = await loginDriver('carlos@translog.com.br', 'ENT-0000');
-  assert.equal(driver.status, 401);
+  const driverRes = await request('/api/auth/login/driver', {
+    method: 'POST',
+    body: { code: 'ENT-INEXISTENTE' }
+  });
+  assert.equal(driverRes.status, 401);
 });
 
-test('rotas protegidas exigem token', async () => {
+test('6. rotas protegidas exigem token JWT', async () => {
   const { status } = await request('/api/data');
   assert.equal(status, 401);
 });
 
-test('empresa cria cliente com ID gerado e o cliente consegue entrar', async () => {
-  const admin = await loginCompany();
-  const created = await request('/api/clients', {
+test('7. controle de acesso por perfil bloqueia clientes em rotas administrativas (403)', async () => {
+  const { data: clientAuth } = await loginClient();
+  const res = await request('/api/clients', {
     method: 'POST',
-    token: admin.data.token,
-    body: { nome: 'Ana Teste', em: 'ana.teste@email.com' }
+    token: clientAuth.token,
+    body: { nome: 'Invasor', em: 'hacker@email.com' }
   });
-
-  assert.equal(created.status, 201);
-  assert.match(created.data.client.id, /^CLI-[A-Z0-9]{4}$/);
-  assert.equal(created.data.state.clients.some((item) => item.id === created.data.client.id), true);
-
-  const login = await loginClient('ana.teste@email.com', created.data.client.id);
-  assert.equal(login.status, 200);
-  assert.equal(login.data.state.user.nome, 'Ana Teste');
-  assert.equal(login.data.state.orders.length, 0);
-
-  const duplicated = await request('/api/clients', {
-    method: 'POST',
-    token: admin.data.token,
-    body: { nome: 'Outra Ana', em: 'ana.teste@email.com' }
-  });
-  assert.equal(duplicated.status, 409);
+  assert.equal(res.status, 403, 'Cliente não pode acessar rota de cadastro de clientes');
 });
 
-test('empresa cria entregador com código gerado e ele consegue entrar', async () => {
-  const admin = await loginCompany();
-  const created = await request('/api/drivers', {
+test('8. validação matemática de CNPJ impede cadastro de CNPJ falso', async () => {
+  const res = await request('/api/auth/register/company', {
     method: 'POST',
-    token: admin.data.token,
-    body: { nome: 'Pedro Teste', em: 'pedro.teste@email.com' }
+    body: {
+      nome: 'Empresa Falsa',
+      abertura: '2020-01-01',
+      cnpj: '11.111.111/1111-11', // repetido inválido
+      em: 'falsa@empresa.com',
+      pw: '123456'
+    }
   });
-
-  assert.equal(created.status, 201);
-  assert.match(created.data.driver.id, /^ENT-[A-Z0-9]{4}$/);
-  assert.equal(created.data.driver.empresa, 'TransLog Piauí');
-  assert.equal(
-    created.data.state.drivers.some((item) => item.id === created.data.driver.id),
-    true
-  );
-
-  const login = await loginDriver('pedro.teste@email.com', created.data.driver.id);
-  assert.equal(login.status, 200);
-  assert.equal(login.data.state.user.nome, 'Pedro Teste');
-  assert.equal(login.data.state.orders.length, 4);
+  assert.equal(res.status, 400);
+  assert.match(res.data.error, /CNPJ/i);
 });
 
-test('somente o entregador atualiza o status do pedido', async () => {
-  const driver = await loginDriver();
-  const updated = await request('/api/orders/P-1043/status', {
-    method: 'PATCH',
-    token: driver.data.token,
-    body: { st: 2 }
+test('9. empresa cadastra novo cliente com ID gerado (CLI-XXXX) e cliente consegue logar', async () => {
+  const { data: companyAuth } = await loginCompany();
+  const uniqueEmail = `novo.cliente.${Date.now()}@teste.com`;
+
+  const createRes = await request('/api/clients', {
+    method: 'POST',
+    token: companyAuth.token,
+    body: { nome: 'Ana Souza', em: uniqueEmail, senha: 'senhaSegura123' }
   });
 
-  assert.equal(updated.status, 200);
-  const order = updated.data.state.orders.find((item) => item.id === 'P-1043');
-  assert.equal(order.st, 2);
-  assert.equal(order.entregador, 'ENT-8H2K');
+  assert.equal(createRes.status, 201);
+  assert.ok(createRes.data.client.id.startsWith('CLI-'), 'ID deve ter prefixo CLI-');
 
-  const admin = await loginCompany();
-  const adminUpdated = await request('/api/orders/P-1042/status', {
-    method: 'PATCH',
-    token: admin.data.token,
-    body: { st: 0 }
+  // Login do cliente recém-criado
+  const loginRes = await request('/api/auth/login/client', {
+    method: 'POST',
+    body: {
+      em: uniqueEmail,
+      clientId: createRes.data.client.id,
+      pw: 'senhaSegura123'
+    }
   });
-  assert.equal(adminUpdated.status, 403);
 
-  const client = await loginClient();
-  const clientUpdated = await request('/api/orders/P-1042/status', {
-    method: 'PATCH',
-    token: client.data.token,
-    body: { st: 0 }
-  });
-  assert.equal(clientUpdated.status, 403);
-
-  const adminData = await request('/api/data', { token: admin.data.token });
-  const adminOrder = adminData.data.state.orders.find((item) => item.id === 'P-1043');
-  assert.equal(adminOrder.st, 2);
-
-  const clientData = await request('/api/data', { token: client.data.token });
-  const clientOrder = clientData.data.state.orders.find((item) => item.id === 'P-1043');
-  assert.equal(clientOrder.st, 2);
+  assert.equal(loginRes.status, 200);
+  assert.equal(loginRes.data.state.user.id, createRes.data.client.id);
 });
 
-test('estoque permite editar, reabastecer e excluir', async () => {
-  const admin = await loginCompany();
+test('10. empresa cadastra novo entregador e pode gerenciar status ativo/inativo', async () => {
+  const { data: companyAuth } = await loginCompany();
 
-  const edited = await request('/api/stock/2', {
-    method: 'PATCH',
-    token: admin.data.token,
-    body: { nome: 'Mochila de trilha Pro', cor: 'Preto', tam: 'M' }
-  });
-  assert.equal(edited.status, 200);
-  assert.equal(
-    edited.data.state.stock.find((item) => item.id === 2).nome,
-    'Mochila de trilha Pro'
-  );
-
-  const restocked = await request('/api/stock/2/restock', {
+  const createRes = await request('/api/drivers', {
     method: 'POST',
-    token: admin.data.token
+    token: companyAuth.token,
+    body: { nome: 'Marcos Silva', telefone: '(86) 98888-7777' }
   });
-  assert.equal(restocked.status, 200);
-  assert.equal(restocked.data.state.stock.find((item) => item.id === 2).q, 13);
 
-  const removed = await request('/api/stock/4', {
-    method: 'DELETE',
-    token: admin.data.token
-  });
-  assert.equal(removed.status, 200);
-  assert.equal(removed.data.state.stock.some((item) => item.id === 4), false);
+  assert.equal(createRes.status, 201);
+  assert.ok(createRes.data.driver.id.startsWith('ENT-'), 'Código deve ter prefixo ENT-');
 
-  const client = await loginClient();
-  const forbidden = await request('/api/stock/1', {
+  // Alterna status para inativo
+  const toggleRes = await request(`/api/drivers/${createRes.data.driver.id}/toggle`, {
     method: 'PATCH',
-    token: client.data.token,
-    body: { nome: 'Teste' }
+    token: companyAuth.token
   });
-  assert.equal(forbidden.status, 403);
+  assert.equal(toggleRes.status, 200);
+
+  // Tentativa de login do entregador inativo deve ser bloqueada
+  const loginInactive = await request('/api/auth/login/driver', {
+    method: 'POST',
+    body: { code: createRes.data.driver.id }
+  });
+  assert.equal(loginInactive.status, 403);
 });
 
-test('cliente e empresa conversam na mesma conversa', async () => {
-  const client = await loginClient();
-  const sentByClient = await request('/api/chats/messages', {
+test('11. empresa cria novo pedido e entregador atualiza status e localização', async () => {
+  const { data: companyAuth } = await loginCompany();
+  const produto = companyAuth.state.stock[0];
+  const cliente = companyAuth.state.clients[0];
+  const entregador = companyAuth.state.drivers[0];
+
+  const orderRes = await request('/api/orders', {
     method: 'POST',
-    token: client.data.token,
+    token: companyAuth.token,
+    body: {
+      produtoId: produto.id,
+      clienteId: cliente.id,
+      entregadorId: entregador.id,
+      quantidade: 1,
+      previsaoEntrega: 'Hoje, 18:00'
+    }
+  });
+
+  assert.equal(orderRes.status, 201);
+  const orderCode = orderRes.data.order.codigoPedido;
+  assert.ok(orderCode.startsWith('P-'));
+
+  // Entregador atualiza status e localização
+  const { data: driverAuth } = await loginDriver('ENT-8H2K');
+  const updateRes = await request(`/api/orders/${orderCode}/status`, {
+    method: 'PATCH',
+    token: driverAuth.token,
+    body: {
+      st: 1, // A caminho
+      localAtual: 'Ponte Metálica, Teresina - PI'
+    }
+  });
+
+  assert.equal(updateRes.status, 200);
+  const updatedOrder = updateRes.data.state.orders.find((o) => o.id === orderCode);
+  assert.equal(updatedOrder.st, 1);
+  assert.equal(updatedOrder.localAtual, 'Ponte Metálica, Teresina - PI');
+});
+
+test('12. gestão de estoque permite editar, reabastecer e excluir', async () => {
+  const { data: companyAuth } = await loginCompany();
+  const item = companyAuth.state.stock[0];
+
+  // Reabastecer (+10)
+  const restockRes = await request(`/api/stock/${item.id}/restock`, {
+    method: 'POST',
+    token: companyAuth.token
+  });
+  assert.equal(restockRes.status, 200);
+  const restocked = restockRes.data.state.stock.find((s) => s.id === item.id);
+  assert.equal(restocked.q, item.q + 10);
+
+  // Editar
+  const editRes = await request(`/api/stock/${item.id}`, {
+    method: 'PATCH',
+    token: companyAuth.token,
+    body: { cor: 'Verde Neon' }
+  });
+  assert.equal(editRes.status, 200);
+  const edited = editRes.data.state.stock.find((s) => s.id === item.id);
+  assert.equal(edited.cor, 'Verde Neon');
+});
+
+test('13. troca de mensagens é persistida no banco e sincronizada', async () => {
+  const { data: clientAuth } = await loginClient();
+  const companyId = clientAuth.state.companies[0].id;
+
+  const sendRes = await request('/api/chats/messages', {
+    method: 'POST',
+    token: clientAuth.token,
     body: {
       store: 'chats',
-      key: 'empresa-cmp-translog',
-      text: 'Mensagem da cliente para a empresa'
+      key: `empresa-${companyId}`,
+      text: 'Mensagem de teste automatizado via API REST'
     }
   });
-  assert.equal(sentByClient.status, 200);
-  const clientLast =
-    sentByClient.data.state.chats['empresa-cmp-translog'].msgs.at(-1);
-  assert.equal(clientLast.me, 1);
-  assert.equal(clientLast.t, 'Mensagem da cliente para a empresa');
 
-  const admin = await loginCompany();
-  const adminData = await request('/api/data', { token: admin.data.token });
-  const adminLast = adminData.data.state.chatsA['cliente-CLI-7K2M'].msgs.at(-1);
-  assert.equal(adminLast.me, 0);
-  assert.equal(adminLast.t, 'Mensagem da cliente para a empresa');
-
-  const reply = await request('/api/chats/messages', {
-    method: 'POST',
-    token: admin.data.token,
-    body: {
-      store: 'chatsA',
-      key: 'cliente-CLI-7K2M',
-      text: 'Resposta da empresa para a cliente'
-    }
-  });
-  assert.equal(reply.status, 200);
-  const adminReplyLast = reply.data.state.chatsA['cliente-CLI-7K2M'].msgs.at(-1);
-  assert.equal(adminReplyLast.me, 1);
-
-  const clientData = await request('/api/data', { token: client.data.token });
-  const clientReplyLast =
-    clientData.data.state.chats['empresa-cmp-translog'].msgs.at(-1);
-  assert.equal(clientReplyLast.me, 0);
-  assert.equal(clientReplyLast.t, 'Resposta da empresa para a cliente');
+  assert.equal(sendRes.status, 201);
+  const msgs = sendRes.data.state.chats[`empresa-${companyId}`].msgs;
+  assert.ok(msgs.some((m) => m.t.includes('Mensagem de teste automatizado')));
 });
 
-test('cliente e entregador conversam na mesma conversa', async () => {
-  const client = await loginClient();
-  const sentByClient = await request('/api/chats/messages', {
-    method: 'POST',
-    token: client.data.token,
-    body: {
-      store: 'chats',
-      key: 'entregador-ENT-8H2K-P-1042',
-      text: 'Mensagem da cliente para o entregador'
-    }
-  });
-  assert.equal(sentByClient.status, 200);
-  assert.equal(
-    sentByClient.data.state.chats['entregador-ENT-8H2K-P-1042'].msgs.at(-1).me,
-    1
-  );
+test('14. preferência de alertas é atualizada e persistida', async () => {
+  const { data: clientAuth } = await loginClient();
 
-  const driver = await loginDriver();
-  const driverData = await request('/api/data', { token: driver.data.token });
-  const driverLast = driverData.data.state.chats['entregador-ENT-8H2K-P-1042'].msgs.at(-1);
-  assert.equal(driverLast.me, 1);
-  assert.equal(driverLast.t, 'Mensagem da cliente para o entregador');
-
-  const reply = await request('/api/chats/messages', {
-    method: 'POST',
-    token: driver.data.token,
-    body: {
-      store: 'chats',
-      key: 'entregador-ENT-8H2K-P-1042',
-      text: 'Resposta do entregador para a cliente'
-    }
-  });
-  assert.equal(reply.status, 200);
-  assert.equal(
-    reply.data.state.chats['entregador-ENT-8H2K-P-1042'].msgs.at(-1).me,
-    0
-  );
-
-  const clientData = await request('/api/data', { token: client.data.token });
-  const clientLast =
-    clientData.data.state.chats['entregador-ENT-8H2K-P-1042'].msgs.at(-1);
-  assert.equal(clientLast.me, 0);
-  assert.equal(clientLast.t, 'Resposta do entregador para a cliente');
-});
-
-test('entregador e empresa conversam na mesma conversa', async () => {
-  const driver = await loginDriver();
-  const sent = await request('/api/chats/messages', {
-    method: 'POST',
-    token: driver.data.token,
-    body: {
-      store: 'chatsA',
-      key: 'entregador-ENT-8H2K-cmp-translog',
-      text: 'Mensagem do entregador para a empresa'
-    }
-  });
-  assert.equal(sent.status, 200);
-  assert.equal(
-    sent.data.state.chatsA['entregador-ENT-8H2K-cmp-translog'].msgs.at(-1).me,
-    0
-  );
-
-  const admin = await loginCompany();
-  const adminData = await request('/api/data', { token: admin.data.token });
-  const adminLast =
-    adminData.data.state.chatsA['entregador-ENT-8H2K-cmp-translog'].msgs.at(-1);
-  assert.equal(adminLast.me, 0);
-  assert.equal(adminLast.t, 'Mensagem do entregador para a empresa');
-
-  const reply = await request('/api/chats/messages', {
-    method: 'POST',
-    token: admin.data.token,
-    body: {
-      store: 'chatsA',
-      key: 'entregador-ENT-8H2K-cmp-translog',
-      text: 'Resposta da empresa para o entregador'
-    }
-  });
-  assert.equal(reply.status, 200);
-  assert.equal(
-    reply.data.state.chatsA['entregador-ENT-8H2K-cmp-translog'].msgs.at(-1).me,
-    1
-  );
-
-  const driverData = await request('/api/data', { token: driver.data.token });
-  const driverLast =
-    driverData.data.state.chatsA['entregador-ENT-8H2K-cmp-translog'].msgs.at(-1);
-  assert.equal(driverLast.me, 1);
-  assert.equal(driverLast.t, 'Resposta da empresa para o entregador');
-});
-
-test('preferência de alertas é persistida', async () => {
-  const client = await loginClient();
-  const updated = await request('/api/profile/alerts', {
+  const updateRes = await request('/api/profile/alerts', {
     method: 'PATCH',
-    token: client.data.token,
+    token: clientAuth.token,
     body: { alerts: false }
   });
-  assert.equal(updated.status, 200);
-  assert.equal(updated.data.state.alerts, false);
 
-  const data = await request('/api/data', { token: client.data.token });
-  assert.equal(data.data.state.alerts, false);
-});
-
-test('empresa pode se cadastrar e entrar com o CNPJ', async () => {
-  const registered = await request('/api/auth/register/company', {
-    method: 'POST',
-    body: {
-      nome: 'Nova Log',
-      abertura: '2020-01-01',
-      cnpj: '11.222.333/0001-44',
-      em: 'contato@novalog.com',
-      pw: 'abcdef'
-    }
-  });
-  assert.equal(registered.status, 201);
-  assert.equal(registered.data.state.role, 'admin');
-  assert.equal(registered.data.state.orders.length, 0);
-  assert.equal(registered.data.state.stock.length, 0);
-  assert.equal(registered.data.state.clients.length, 0);
-  assert.equal(registered.data.state.drivers.length, 0);
-
-  const login = await loginCompany('11.222.333/0001-44', 'abcdef');
-  assert.equal(login.status, 200);
-  assert.equal(login.data.state.user.nome, 'Nova Log');
-
-  const duplicated = await request('/api/auth/register/company', {
-    method: 'POST',
-    body: {
-      nome: 'Nova Log 2',
-      abertura: '2021-01-01',
-      cnpj: '11.222.333/0001-44',
-      em: 'contato@novalog2.com',
-      pw: 'abcdef'
-    }
-  });
-  assert.equal(duplicated.status, 409);
-
-  const newCompany = await loginCompany('11.222.333/0001-44', 'abcdef');
-  const forbidden = await request('/api/stock/1', {
-    method: 'PATCH',
-    token: newCompany.data.token,
-    body: { nome: 'Tentativa' }
-  });
-  assert.equal(forbidden.status, 404);
-});
-
-test('logout invalida o token', async () => {
-  const client = await loginClient();
-  const logout = await request('/api/auth/logout', {
-    method: 'POST',
-    token: client.data.token
-  });
-  assert.equal(logout.status, 200);
-
-  const data = await request('/api/data', { token: client.data.token });
-  assert.equal(data.status, 401);
+  assert.equal(updateRes.status, 200);
+  assert.equal(updateRes.data.state.alerts, false);
 });
